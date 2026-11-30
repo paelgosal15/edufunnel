@@ -1,4 +1,4 @@
--- EduFunnel: log siapa yang mendaftar dan login (lengkap dengan tanggal & jam)
+-- EduFunnel: log daftar (register), login, dan logout (lengkap dengan tanggal & jam WIB)
 -- Jalankan di Supabase SQL Editor SETELAH supabase_schema.sql dan supabase_admin.sql
 begin;
 
@@ -7,16 +7,21 @@ create table if not exists public.auth_logs (
   user_id uuid not null,
   email text,
   full_name text,
-  event text not null check (event in ('register', 'login')),
+  event text not null,
   created_at timestamptz not null default now()
 );
+
+-- Izinkan tiga jenis event (aman dijalankan ulang)
+alter table public.auth_logs drop constraint if exists auth_logs_event_check;
+alter table public.auth_logs
+  add constraint auth_logs_event_check check (event in ('register', 'login', 'logout'));
 
 create index if not exists auth_logs_created_at_idx on public.auth_logs (created_at desc);
 
 alter table public.auth_logs enable row level security;
 
 -- Hanya admin yang boleh melihat log. Tidak ada policy tulis untuk browser:
--- pengisian dilakukan otomatis oleh trigger di bawah.
+-- pengisian dilakukan otomatis oleh trigger / fungsi di bawah.
 drop policy if exists "Admin lihat auth_logs" on public.auth_logs;
 create policy "Admin lihat auth_logs" on public.auth_logs
   for select to authenticated using (public.is_admin());
@@ -76,6 +81,23 @@ create trigger on_auth_user_login
   when (new.last_sign_in_at is not null
         and old.last_sign_in_at is distinct from new.last_sign_in_at)
   execute function public.log_auth_login();
+
+-- Catat logout: dipanggil dari website SEBELUM signOut (hanya untuk user yang sedang login)
+create or replace function public.log_logout()
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null then
+    return;
+  end if;
+
+  insert into public.auth_logs (user_id, email, full_name, event)
+  select u.id, u.email, u.raw_user_meta_data ->> 'full_name', 'logout'
+  from auth.users u
+  where u.id = auth.uid();
+end $$;
+
+revoke all on function public.log_logout() from public, anon;
+grant execute on function public.log_logout() to authenticated;
 
 -- Isi riwayat untuk akun yang sudah ada sebelum tabel ini dibuat (aman dijalankan ulang)
 insert into public.auth_logs (user_id, email, full_name, event, created_at)
