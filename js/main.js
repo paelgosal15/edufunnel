@@ -242,11 +242,19 @@ loginForm.addEventListener("submit", async function (event) {
 logoutButton.addEventListener("click", async function () {
   try {
     const client = createSupabaseClient();
+ 
+    // Catat logout dulu, selagi sesi masih aktif (gagal mencatat tidak menghalangi logout)
+    try {
+      await client.rpc("log_logout");
+    } catch (logError) {
+      console.warn("Gagal mencatat log logout:", logError);
+    }
+ 
     await client.auth.signOut();
   } catch (error) {
     console.error("Gagal logout Supabase:", error);
   }
-
+ 
   showLoginPage();
 });
 
